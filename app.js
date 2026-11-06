@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261012k';
+const APP_VERSION = '20261106a';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -6601,11 +6601,11 @@ function ctInfoHtml(list) {
 function crBackfillRun(dry) {
   const st = { ct: 0, fill: 0, recs: 0, legacy: 0, pend: 0, marked: 0, parties: {} };
   (DB.schedules || []).forEach(s => {                       // 앞으로 예정된(결과 없는) 일정에 지난 방문의 담당자 미리 채우기
-    if (s.result || s.type === '내부' || (s.contactPersons || []).length || !(s.custId || s.prospectId)) return;
+    if (s.result || s.ctPre || s.type === '내부' || (s.contactPersons || []).length || !(s.custId || s.prospectId)) return;
     const pv = prevVisitContacts(s);
     if (!pv) return;
     st.pend++;
-    if (!dry) s.contactPersons = pv.list;
+    if (!dry) { s.contactPersons = pv.list; s.ctPre = true; }
   });
   const recs = [];
   (DB.logs || []).forEach(l => recs.push({ r: l, kind: 'log' }));
@@ -6643,16 +6643,6 @@ function crBackfillRun(dry) {
   });
   st.partyN = Object.keys(st.parties).length;
   return st;
-}
-function crBackfill() {
-  if (!isAdmin()) return;
-  const d = crBackfillRun(true);
-  if (!d.ct && !d.fill && !d.pend) return alert('새로 반영할 담당자가 없습니다.' + (d.legacy ? NL + '(연락처 칸 없이 글로만 적힌 예전 기록 ' + d.legacy + '건은 번호를 자동으로 나눌 수 없어 건너뜁니다)' : ''));
-  if (!confirm('지난 기록에서 연락처 ' + d.ct + '명을 ' + d.partyN + '곳의 고객사·타겟병원 명단에 추가하고, 방문일지에 빠진 담당자 ' + d.fill + '건을 채우고, 예정 일정 ' + d.pend + '건에 지난 방문의 담당자를 미리 채웁니다.' + NL + '진행할까요?')) return;
-  const r = crBackfillRun(false);
-  save();
-  renderContactReview();
-  alert('반영했습니다: 연락처 ' + r.ct + '명 추가 (' + r.partyN + '곳), 방문일지 보완 ' + r.fill + '건, 예정 일정 미리 채움 ' + r.pend + '건.' + (r.legacy ? NL + '글로만 적힌 예전 기록 ' + r.legacy + '건은 건너뛰었습니다.' : ''));
 }
 function crConfirm(i) {
   if (!isAdmin()) return;
