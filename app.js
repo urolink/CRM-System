@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261116a';
+const APP_VERSION = '20261116b';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -654,21 +654,13 @@ function closeBell() { const p = $('bell-panel'); if (p) p.classList.remove('on'
 
 /* ══ 결과 미입력 일정 팝업 ══
    접속(로그인·새로고침)할 때, 날짜가 지났는데 결과를 안 적은 방문 일정을 날짜·병원명과 함께 팝업으로 알려준다.
-   · 일정에 담당자(rep)가 지정돼 있으면 → 그 담당자 본인 계정에만 뜬다.
-   · 담당자가 비어 있으면 → 접속하는 직원 전원에게 뜬다.
+   · 담당자 지정 여부와 상관없이 접속하는 직원 전원에게 뜬다(항목마다 담당자 이름을 함께 보여준다).
    · 내부 일정(병원 방문이 아닌 것)은 제외한다. 결과를 적으면(done) 자동으로 목록에서 빠진다. */
 function pendingResultItems() {
   if (!DB) return [];
   const td = today();
-  const myName = trimv(ME && ME.display_name);
   return DB.schedules
     .filter(s => !s.done && !trimv(s.result) && s.date && s.date < td && s.type !== '내부')
-    .filter(s => {
-      const rep = trimv(s.rep);
-      if (!rep) return true;                        /* 담당자 미지정 → 모두에게 */
-      if (!ME) return true;                         /* 로컬(단독) 모드 */
-      return rep === myName;                        /* 지정됨 → 본인에게만 */
-    })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 function showPendingPopup(force) {
@@ -690,7 +682,7 @@ function showPendingPopup(force) {
         + '<div class="d-flex justify-content-between align-items-start gap-2">'
         + '<div style="min-width:0"><div style="font-weight:600">' + esc(schCustLabel(s)) + '</div>'
         + '<div style="font-size:12px;color:#64748b">' + esc(fmtDate(s.date)) + ' · ' + esc(s.type || '') + (s.title ? ' · ' + esc(s.title) : '')
-        + (trimv(s.rep) ? '' : ' · <span style="color:#7c3aed">담당자 미지정</span>') + '</div></div>'
+        + (trimv(s.rep) ? ' · 담당 ' + esc(trimv(s.rep)) : ' · <span style="color:#7c3aed">담당자 미지정</span>') + '</div></div>'
         + '<span class="badge" style="background:#dc2626;flex:none">' + (late > 0 ? late + '일 경과' : '미입력') + '</span>'
         + '</div></a>';
     }).join('') + '</div>'
