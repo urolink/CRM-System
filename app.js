@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261116b';
+const APP_VERSION = '20261116c';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -660,7 +660,7 @@ function pendingResultItems() {
   if (!DB) return [];
   const td = today();
   return DB.schedules
-    .filter(s => !s.done && !trimv(s.result) && s.date && s.date < td && s.type !== '내부')
+    .filter(schIsPending)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 function showPendingPopup(force) {
@@ -3350,11 +3350,30 @@ function schMonthView(items) {
 }
 let SCH_OVERDUE = false;
 function schOverdue() { SCH_OVERDUE = true; renderSchedule(); }
+/* 결과 미입력 일정 판정 — 접속 팝업·일정 화면 상단 띠·미입력 목록이 모두 같은 기준을 쓴다 */
+const schIsPending = s => !s.done && !trimv(s.result) && !!s.date && s.date < today() && s.type !== '내부';
+/* 일정 화면 맨 위 고정 띠 — 결과를 입력하기 전까지 계속 보인다 */
+function renderSchPendingBar() {
+  const el = $('sch-pending-bar');
+  if (!el) return;
+  const items = pendingResultItems();
+  if (!items.length || SCH_OVERDUE) { el.innerHTML = ''; return; }
+  const oldest = -(dDays(items[0].date) ?? 0);
+  el.innerHTML = '<div class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap align-items-center gap-2" style="font-size:13px">'
+    + '<i class="bi bi-exclamation-triangle-fill"></i>'
+    + '<div style="flex:1;min-width:200px"><b>결과 미입력 일정 ' + items.length + '건</b>'
+    + (oldest > 0 ? ' · 가장 오래된 건 ' + oldest + '일 경과' : '')
+    + '<div style="font-size:12px;margin-top:2px">' + items.slice(0, 3).map(s => esc(fmtDate(s.date).slice(5)) + ' ' + esc(schCustLabel(s))).join(' / ')
+    + (items.length > 3 ? ' 외 ' + (items.length - 3) + '건' : '') + '</div></div>'
+    + '<button class="btn btn-danger btn-sm" onclick="schPendingView()">미입력 일정 보기</button></div>';
+}
+function schPendingView() { const r = $('sch-rep'); if (r) r.value = ''; schOverdue(); }
 
 function renderSchedule() {
   if (!$('sch-body')) return;
   schSyncViewBtn();
   fillSelect($('sch-rep'), repNames(), { blank: '👥 담당 전체', keep: true });
+  renderSchPendingBar();
   const all = schItems();
   const repV = $('sch-rep').value;
   $('sch-stats').innerHTML = schStatsBar(all);
@@ -3367,8 +3386,8 @@ function renderSchedule() {
   if (mb) mb.textContent = monthBase.getFullYear() + '년 ' + (monthBase.getMonth() + 1) + '월';
 
   if (SCH_OVERDUE) {
-    const list = all.filter(i => !i.done && i.date < today()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-    title.innerHTML = '<span style="color:#dc2626">놓친 일정</span> ' + list.length + '건'
+    const list = all.filter(schIsPending).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    title.innerHTML = '<span style="color:#dc2626">결과 미입력 일정</span> ' + list.length + '건'
       + (repV ? ' · ' + esc(repV) : '')
       + ' <button class="btn btn-sm btn-link p-0 ms-2" style="font-size:12px" onclick="SCH_OVERDUE=false;renderSchedule()">전체 보기로 돌아가기</button>';
     body.innerHTML = schListView(list);
@@ -3402,7 +3421,7 @@ function renderSchedule() {
    엑셀·인쇄에도 그대로 쓴다 — renderSchedule() 의 분기 로직과 동일해야 한다. */
 function schCurrentList() {
   const all = schItems();
-  if (SCH_OVERDUE) return all.filter(i => !i.done && i.date < today()).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (SCH_OVERDUE) return all.filter(schIsPending).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (SCH_VIEW === 'month') {
     const base = parseD(SCH_REF || today()) || new Date();
     const ym = base.getFullYear() + '-' + pad(base.getMonth() + 1);
