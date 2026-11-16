@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261106a';
+const APP_VERSION = '20261116a';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -651,6 +651,67 @@ function toggleBell() {
   renderBell();
 }
 function closeBell() { const p = $('bell-panel'); if (p) p.classList.remove('on'); }
+
+/* ══ 결과 미입력 일정 팝업 ══
+   접속(로그인·새로고침)할 때, 날짜가 지났는데 결과를 안 적은 방문 일정을 날짜·병원명과 함께 팝업으로 알려준다.
+   · 일정에 담당자(rep)가 지정돼 있으면 → 그 담당자 본인 계정에만 뜬다.
+   · 담당자가 비어 있으면 → 접속하는 직원 전원에게 뜬다.
+   · 내부 일정(병원 방문이 아닌 것)은 제외한다. 결과를 적으면(done) 자동으로 목록에서 빠진다. */
+function pendingResultItems() {
+  if (!DB) return [];
+  const td = today();
+  const myName = trimv(ME && ME.display_name);
+  return DB.schedules
+    .filter(s => !s.done && !trimv(s.result) && s.date && s.date < td && s.type !== '내부')
+    .filter(s => {
+      const rep = trimv(s.rep);
+      if (!rep) return true;                        /* 담당자 미지정 → 모두에게 */
+      if (!ME) return true;                         /* 로컬(단독) 모드 */
+      return rep === myName;                        /* 지정됨 → 본인에게만 */
+    })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+function showPendingPopup(force) {
+  try {
+    const items = pendingResultItems();
+    if (!items.length) return;
+    /* 같은 날 같은 목록이면 한 번만(새로고침마다 반복해서 뜨지 않게). 직접 호출(force)은 항상 보여준다 */
+    const sigKey = 'urolink_pending_shown_' + ((ME && (ME.id || ME.email)) || 'local');
+    const sig = today() + '|' + items.map(s => s.id).join(',');
+    if (!force) {
+      try { if (sessionStorage.getItem(sigKey) === sig) return; } catch (e) {}
+    }
+    try { sessionStorage.setItem(sigKey, sig); } catch (e) {}
+    const td = today();
+    $('pending-sum').innerHTML = '결과가 입력되지 않은 일정이 <b style="color:#dc2626">' + items.length + '건</b> 있습니다. 항목을 누르면 바로 결과를 입력할 수 있습니다.';
+    $('pending-body').innerHTML = '<div class="list-group">' + items.slice(0, 30).map(s => {
+      const late = -(dDays(s.date) ?? 0);
+      return '<a href="javascript:void(0)" class="list-group-item list-group-item-action" onclick="pendingOpen(' + Q + jsq(s.id) + Q + ')">'
+        + '<div class="d-flex justify-content-between align-items-start gap-2">'
+        + '<div style="min-width:0"><div style="font-weight:600">' + esc(schCustLabel(s)) + '</div>'
+        + '<div style="font-size:12px;color:#64748b">' + esc(fmtDate(s.date)) + ' · ' + esc(s.type || '') + (s.title ? ' · ' + esc(s.title) : '')
+        + (trimv(s.rep) ? '' : ' · <span style="color:#7c3aed">담당자 미지정</span>') + '</div></div>'
+        + '<span class="badge" style="background:#dc2626;flex:none">' + (late > 0 ? late + '일 경과' : '미입력') + '</span>'
+        + '</div></a>';
+    }).join('') + '</div>'
+      + (items.length > 30 ? '<div class="text-muted mt-2" style="font-size:12px">외 ' + (items.length - 30) + '건 — 일정 화면에서 확인하세요.</div>' : '');
+    new bootstrap.Modal($('pendingModal')).show();
+  } catch (e) { console.error(e); }
+}
+function pendingOpen(id) {
+  const m = $('pendingModal');
+  const inst = bootstrap.Modal.getInstance(m);
+  if (inst) {
+    m.addEventListener('hidden.bs.modal', () => openSchModal(id), { once: true });
+    inst.hide();
+  } else openSchModal(id);
+}
+function pendingGoSchedule() {
+  const inst = bootstrap.Modal.getInstance($('pendingModal'));
+  if (inst) inst.hide();
+  showPage('schedule');
+  schOverdue();
+}
 
 function refreshCounts() {
   if (!DB) return;   // 로그인 직후 서버 로드 이전(DB 미생성) 시점 방어
@@ -6716,6 +6777,7 @@ function startApp() {
   const p = location.hash.replace('#', '');
   showPage(PAGES.includes(p) ? p : 'overview');
   checkVersion();
+  setTimeout(() => showPendingPopup(false), 600);   /* 결과 미입력 일정 알림 */
 }
 /* 지난 일정·방문일지의 담당자를 고객사/타겟병원 연락처에 자동 반영하고 예정 일정에 미리 채운다.
    관리자가 앱을 열 때 한 번 조용히 실행(이미 반영한 기록은 ctSynced 로 건너뛰므로 반복해도 안전). */
