@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261214a';
+const APP_VERSION = '20261214b';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -672,13 +672,7 @@ function showPendingPopup(force) {
     const items = pendingResultItems();
     const logs = pendingLogItems();
     if (!items.length && !logs.length) return;
-    /* 같은 날 같은 목록이면 한 번만(새로고침마다 반복해서 뜨지 않게). 직접 호출(force)은 항상 보여준다 */
-    const sigKey = 'urolink_pending_shown_' + ((ME && (ME.id || ME.email)) || 'local');
-    const sig = today() + '|' + items.map(s => s.id).join(',') + '|' + logs.map(l => l.id).join(',');
-    if (!force) {
-      try { if (sessionStorage.getItem(sigKey) === sig) return; } catch (e) {}
-    }
-    try { sessionStorage.setItem(sigKey, sig); } catch (e) {}
+    /* 접속(새로고침)할 때마다 항상 보여준다 — 입력할 때까지 계속 알리는 게 목적이다 */
     const td = today();
     $('pending-sum').innerHTML = '결과가 입력되지 않은 일정 <b style="color:#dc2626">' + items.length + '건</b>' + (logs.length ? ', 내용이 부족한 방문일지 <b style="color:#dc2626">' + logs.length + '건</b>' : '') + '이 있습니다. 항목을 누르면 바로 입력할 수 있습니다.<div style="font-size:12px;color:#64748b;margin-top:2px">결과·의견은 공백·기호를 뺀 ' + MIN_TEXT_LEN + '자 이상 구체적으로 적어주세요.</div>';
     $('pending-body').innerHTML = '<div class="list-group">' + items.slice(0, 30).map(s => {
@@ -3385,9 +3379,9 @@ const schIsPending = s => {
   if (s.date >= STRICT_FROM) return !hasRealText(s.result);      /* 완료 체크만 한 경우·'.' '-' 만 적은 경우 포함 */
   return !s.done && !trimv(s.result);                              /* 이전 기록은 예전 기준 그대로 */
 };
-/* 방문일지 중 내용이 부실한 것(일정에서 만들어진 일지는 일정 쪽에서 이미 잡으므로 제외) */
+/* 방문일지 중 내용이 부실한 것. 연결된 일정이 이미 미입력으로 잡혀 있으면 그쪽에서 보이므로 중복만 뺀다 */
 const logIsThin = l => !!l.date && l.date >= STRICT_FROM && l.date <= today()
-  && !hasRealText(l.content) && !DB.schedules.some(x => x.logId === l.id);
+  && !hasRealText(l.content) && !DB.schedules.some(x => x.logId === l.id && schIsPending(x));
 /* 일정 화면 맨 위 고정 띠 — 결과를 입력하기 전까지 계속 보인다 */
 function renderSchPendingBar() {
   const el = $('sch-pending-bar');
