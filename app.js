@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261214b';
+const APP_VERSION = '20261214c';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -693,6 +693,11 @@ function showPendingPopup(force) {
         + '<span class="badge" style="background:#ea580c;flex:none">내용 보완</span></div></a>').join('')
       + '</div>'
       + (items.length > 30 ? '<div class="text-muted mt-2" style="font-size:12px">외 ' + (items.length - 30) + '건 — 일정 화면에서 확인하세요.</div>' : '');
+    /* 하단 버튼 — 미입력 일정이 있으면 일정 화면, 방문일지만 걸렸으면 방문일지 화면으로 보낸다 */
+    const goBtn = $('pending-go-btn');
+    if (goBtn) goBtn.innerHTML = items.length
+      ? '<i class="bi bi-calendar-event me-1"></i>일정 화면에서 보기'
+      : '<i class="bi bi-journal-text me-1"></i>방문일지 화면에서 보기';
     new bootstrap.Modal($('pendingModal')).show();
   } catch (e) { console.error(e); }
 }
@@ -715,6 +720,11 @@ function pendingOpenLog(id) {
 function pendingGoSchedule() {
   const inst = bootstrap.Modal.getInstance($('pendingModal'));
   if (inst) inst.hide();
+  if (!pendingResultItems().length && pendingLogItems().length) {   /* 방문일지만 걸린 경우 → 수주관리의 방문일지 탭 */
+    showPage('sales');
+    salesTab('logs', document.querySelector('#page-sales .wt-tab[onclick*="logs"]'));
+    return;
+  }
   showPage('schedule');
   schOverdue();
 }
