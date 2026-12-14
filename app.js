@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261116c';
+const APP_VERSION = '20261214a';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -663,19 +663,24 @@ function pendingResultItems() {
     .filter(schIsPending)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
+function pendingLogItems() {
+  if (!DB) return [];
+  return DB.logs.filter(logIsThin).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
 function showPendingPopup(force) {
   try {
     const items = pendingResultItems();
-    if (!items.length) return;
+    const logs = pendingLogItems();
+    if (!items.length && !logs.length) return;
     /* 같은 날 같은 목록이면 한 번만(새로고침마다 반복해서 뜨지 않게). 직접 호출(force)은 항상 보여준다 */
     const sigKey = 'urolink_pending_shown_' + ((ME && (ME.id || ME.email)) || 'local');
-    const sig = today() + '|' + items.map(s => s.id).join(',');
+    const sig = today() + '|' + items.map(s => s.id).join(',') + '|' + logs.map(l => l.id).join(',');
     if (!force) {
       try { if (sessionStorage.getItem(sigKey) === sig) return; } catch (e) {}
     }
     try { sessionStorage.setItem(sigKey, sig); } catch (e) {}
     const td = today();
-    $('pending-sum').innerHTML = '결과가 입력되지 않은 일정이 <b style="color:#dc2626">' + items.length + '건</b> 있습니다. 항목을 누르면 바로 결과를 입력할 수 있습니다.';
+    $('pending-sum').innerHTML = '결과가 입력되지 않은 일정 <b style="color:#dc2626">' + items.length + '건</b>' + (logs.length ? ', 내용이 부족한 방문일지 <b style="color:#dc2626">' + logs.length + '건</b>' : '') + '이 있습니다. 항목을 누르면 바로 입력할 수 있습니다.<div style="font-size:12px;color:#64748b;margin-top:2px">결과·의견은 공백·기호를 뺀 ' + MIN_TEXT_LEN + '자 이상 구체적으로 적어주세요.</div>';
     $('pending-body').innerHTML = '<div class="list-group">' + items.slice(0, 30).map(s => {
       const late = -(dDays(s.date) ?? 0);
       return '<a href="javascript:void(0)" class="list-group-item list-group-item-action" onclick="pendingOpen(' + Q + jsq(s.id) + Q + ')">'
@@ -685,7 +690,14 @@ function showPendingPopup(force) {
         + (trimv(s.rep) ? ' · 담당 ' + esc(trimv(s.rep)) : ' · <span style="color:#7c3aed">담당자 미지정</span>') + '</div></div>'
         + '<span class="badge" style="background:#dc2626;flex:none">' + (late > 0 ? late + '일 경과' : '미입력') + '</span>'
         + '</div></a>';
-    }).join('') + '</div>'
+    }).join('')
+      + logs.slice(0, 20).map(l =>
+        '<a href="javascript:void(0)" class="list-group-item list-group-item-action" onclick="pendingOpenLog(' + Q + jsq(l.id) + Q + ')">'
+        + '<div class="d-flex justify-content-between align-items-start gap-2">'
+        + '<div style="min-width:0"><div style="font-weight:600">' + esc(logCustLabel(l)) + '</div>'
+        + '<div style="font-size:12px;color:#64748b">' + esc(fmtDate(l.date)) + ' · 방문일지 · ' + (trimv(l.rep) ? '담당 ' + esc(trimv(l.rep)) : '<span style="color:#7c3aed">담당자 미지정</span>') + '</div></div>'
+        + '<span class="badge" style="background:#ea580c;flex:none">내용 보완</span></div></a>').join('')
+      + '</div>'
       + (items.length > 30 ? '<div class="text-muted mt-2" style="font-size:12px">외 ' + (items.length - 30) + '건 — 일정 화면에서 확인하세요.</div>' : '');
     new bootstrap.Modal($('pendingModal')).show();
   } catch (e) { console.error(e); }
@@ -697,6 +709,14 @@ function pendingOpen(id) {
     m.addEventListener('hidden.bs.modal', () => openSchModal(id), { once: true });
     inst.hide();
   } else openSchModal(id);
+}
+function pendingOpenLog(id) {
+  const m = $('pendingModal');
+  const inst = bootstrap.Modal.getInstance(m);
+  if (inst) {
+    m.addEventListener('hidden.bs.modal', () => openLogModal(id), { once: true });
+    inst.hide();
+  } else openLogModal(id);
 }
 function pendingGoSchedule() {
   const inst = bootstrap.Modal.getInstance($('pendingModal'));
@@ -3053,7 +3073,7 @@ function openLogModal(id, custId, forceProspectId) {
 function saveLog() {
   const prospectId = $('l-prospect-id').value;
   if (!prospectId && !trimv($('l-cust').value)) return alert('고객사를 입력하거나 선택해주세요.');
-  if (!$('l-content').value.trim()) return alert('상담 내용을 입력해주세요.');
+  if (!hasRealText($('l-content').value)) return alert(TEXT_GUIDE);
   /* 방문일지에는 소통 담당자 연락처가 필수 — resolveCust 로 고객사를 새로 만들기 전에 검사한다 */
   const refL = prospectId ? prospectById(prospectId) : findCust($('l-cust').value);
   const errL = validateVisitContacts('l-contacts', [digitsOnly(refL && refL.phone)]);
@@ -3351,21 +3371,38 @@ function schMonthView(items) {
 let SCH_OVERDUE = false;
 function schOverdue() { SCH_OVERDUE = true; renderSchedule(); }
 /* 결과 미입력 일정 판정 — 접속 팝업·일정 화면 상단 띠·미입력 목록이 모두 같은 기준을 쓴다 */
-const schIsPending = s => !s.done && !trimv(s.result) && !!s.date && s.date < today() && s.type !== '내부';
+/* 의미 있는 내용인지 — 공백·기호(. , - 등)를 빼고 글자·숫자가 MIN_TEXT_LEN 자 이상이고,
+   같은 글자 반복(ㅇㅇㅇㅇ…)이 아니어야 한다. */
+const MIN_TEXT_LEN = 10;
+const STRICT_FROM = '2026-12-01';   /* 이 날짜 이후 기록은 '결과 없음'뿐 아니라 '내용이 부실한 것'도 미입력으로 본다 */
+function hasRealText(t) {
+  const ch = String(t == null ? '' : t).match(/[\p{L}\p{N}]/gu) || [];
+  return ch.length >= MIN_TEXT_LEN && new Set(ch.map(c => c.toLowerCase())).size >= 3;
+}
+const TEXT_GUIDE = '상세 내용을 작성해 주세요.\n(공백·기호를 뺀 글자 ' + MIN_TEXT_LEN + '자 이상, 같은 글자 반복 불가)';
+const schIsPending = s => {
+  if (!s.date || s.date >= today() || s.type === '내부') return false;
+  if (s.date >= STRICT_FROM) return !hasRealText(s.result);      /* 완료 체크만 한 경우·'.' '-' 만 적은 경우 포함 */
+  return !s.done && !trimv(s.result);                              /* 이전 기록은 예전 기준 그대로 */
+};
+/* 방문일지 중 내용이 부실한 것(일정에서 만들어진 일지는 일정 쪽에서 이미 잡으므로 제외) */
+const logIsThin = l => !!l.date && l.date >= STRICT_FROM && l.date <= today()
+  && !hasRealText(l.content) && !DB.schedules.some(x => x.logId === l.id);
 /* 일정 화면 맨 위 고정 띠 — 결과를 입력하기 전까지 계속 보인다 */
 function renderSchPendingBar() {
   const el = $('sch-pending-bar');
   if (!el) return;
   const items = pendingResultItems();
-  if (!items.length || SCH_OVERDUE) { el.innerHTML = ''; return; }
-  const oldest = -(dDays(items[0].date) ?? 0);
+  const logN = pendingLogItems().length;
+  if ((!items.length && !logN) || SCH_OVERDUE) { el.innerHTML = ''; return; }
+  const oldest = items.length ? -(dDays(items[0].date) ?? 0) : 0;
   el.innerHTML = '<div class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap align-items-center gap-2" style="font-size:13px">'
     + '<i class="bi bi-exclamation-triangle-fill"></i>'
-    + '<div style="flex:1;min-width:200px"><b>결과 미입력 일정 ' + items.length + '건</b>'
+    + '<div style="flex:1;min-width:200px"><b>결과 미입력 일정 ' + items.length + '건</b>' + (logN ? ' · 내용 부족 방문일지 ' + logN + '건' : '')
     + (oldest > 0 ? ' · 가장 오래된 건 ' + oldest + '일 경과' : '')
     + '<div style="font-size:12px;margin-top:2px">' + items.slice(0, 3).map(s => esc(fmtDate(s.date).slice(5)) + ' ' + esc(schCustLabel(s))).join(' / ')
     + (items.length > 3 ? ' 외 ' + (items.length - 3) + '건' : '') + '</div></div>'
-    + '<button class="btn btn-danger btn-sm" onclick="schPendingView()">미입력 일정 보기</button></div>';
+    + '<button class="btn btn-danger btn-sm" onclick="' + (items.length ? 'schPendingView()' : 'showPendingPopup(true)') + '">' + (items.length ? '미입력 일정 보기' : '내용 보완하기') + '</button>' + (items.length && logN ? '<button class="btn btn-outline-danger btn-sm" onclick="showPendingPopup(true)">방문일지 보기</button>' : '') + '</div>';
 }
 function schPendingView() { const r = $('sch-rep'); if (r) r.value = ''; schOverdue(); }
 
@@ -3741,7 +3778,7 @@ function openSchModal(id, preDate, forceProspectId, forceCustId) {
   const chip = $('s-status-chip');
   if (chip) {
     if (!s) chip.innerHTML = '';
-    else if (s.done) chip.innerHTML = '<span class="st-chip done">완료</span>';
+    else if (s.done && !schIsPending(s)) chip.innerHTML = '<span class="st-chip done">완료</span>';
     else if (s.date < today()) chip.innerHTML = '<span class="st-chip miss">결과 미입력</span>';
     else chip.innerHTML = '<span class="st-chip plan">예정</span>';
   }
@@ -3772,6 +3809,11 @@ function saveSch() {
   if (!$('s-title').value.trim()) return alert('방문 목적·내용을 입력해주세요.');
   const result = $('s-result').value.trim();
   const prospectId = $('s-prospect-id').value;
+  /* 결과를 적었다면 의미 있는 내용이어야 한다('.' '-' 만 적고 끝내는 것 방지).
+     완료만 체크하고 결과를 비우는 것도 12월 이후 병원 일정에서는 막는다. */
+  if (result && !hasRealText(result)) return alert(TEXT_GUIDE);
+  if (!result && $('s-done').checked && $('s-type').value !== '내부' && ($('s-date').value || today()) >= STRICT_FROM)
+    return alert('완료 처리하려면 결과를 적어주세요.\n' + TEXT_GUIDE);
   /* 결과를 적는 병원 방문이면 소통 담당자 연락처가 필수 — resolveCust 로 고객사를 새로 만들기 전에 검사한다.
      (내부 일정은 병원 사람을 만난 게 아니므로 제외) */
   const typedCust = trimv($('s-cust').value);
