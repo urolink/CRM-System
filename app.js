@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261214c';
+const APP_VERSION = '20261214d';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -697,7 +697,7 @@ function showPendingPopup(force) {
     const goBtn = $('pending-go-btn');
     if (goBtn) goBtn.innerHTML = items.length
       ? '<i class="bi bi-calendar-event me-1"></i>일정 화면에서 보기'
-      : '<i class="bi bi-journal-text me-1"></i>방문일지 화면에서 보기';
+      : (logs.length === 1 ? '<i class="bi bi-pencil-square me-1"></i>해당 방문일지 입력하기' : '<i class="bi bi-journal-text me-1"></i>보완할 방문일지 모아 보기');
     new bootstrap.Modal($('pendingModal')).show();
   } catch (e) { console.error(e); }
 }
@@ -718,9 +718,12 @@ function pendingOpenLog(id) {
   } else openLogModal(id);
 }
 function pendingGoSchedule() {
+  const logsN = pendingLogItems();
+  if (!pendingResultItems().length && logsN.length === 1) { pendingOpenLog(logsN[0].id); return; }   /* 1건이면 그 병원의 입력창을 바로 */
   const inst = bootstrap.Modal.getInstance($('pendingModal'));
   if (inst) inst.hide();
-  if (!pendingResultItems().length && pendingLogItems().length) {   /* 방문일지만 걸린 경우 → 수주관리의 방문일지 탭 */
+  if (!pendingResultItems().length && logsN.length) {   /* 방문일지만 걸린 경우 */
+    LOG_THIN_ONLY = true;                                             /* 여러 건이면 보완 필요한 것만 모아서 */
     showPage('sales');
     salesTab('logs', document.querySelector('#page-sales .wt-tab[onclick*="logs"]'));
     return;
@@ -3021,9 +3024,15 @@ function logCustLabel(l) {
   }
   return '-';
 }
+let LOG_THIN_ONLY = false;
+function logThinOff() { LOG_THIN_ONLY = false; renderLogs(); }
 function renderLogs() {
   const q = ($('log-search').value || '').trim().toLowerCase();
-  const rows = DB.logs.filter(l => !q || (logCustLabel(l) + ' ' + l.content + ' ' + (l.rep || '') + ' ' + (l.type || '') + ' ' + contactPersonsText(l, true) + ' ' + (l.hospitalContact || '')).toLowerCase().includes(q))
+  if (LOG_THIN_ONLY && !pendingLogItems().length) LOG_THIN_ONLY = false;   /* 다 고쳤으면 자동으로 전체 보기 */
+  const note = $('log-thin-note');
+  if (note) note.innerHTML = LOG_THIN_ONLY
+    ? '<div class="alert alert-warning py-2 px-3 mb-2" style="font-size:13px"><b>내용 보완이 필요한 방문일지만 표시 중</b> · 연필 버튼으로 내용을 구체적으로 적어주세요 <button class="btn btn-sm btn-link p-0 ms-2" style="font-size:12px" onclick="logThinOff()">전체 보기</button></div>' : '';
+  const rows = DB.logs.filter(l => (!LOG_THIN_ONLY || logIsThin(l)) && (!q || (logCustLabel(l) + ' ' + l.content + ' ' + (l.rep || '') + ' ' + (l.type || '') + ' ' + contactPersonsText(l, true) + ' ' + (l.hospitalContact || '')).toLowerCase().includes(q)))
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   $('log-tbody').innerHTML = rows.length ? rows.map(l => `<tr>
     <td>${fmtDate(l.date)}</td>
