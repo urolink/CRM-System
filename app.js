@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261218e';
+const APP_VERSION = '20261218f';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -3062,11 +3062,13 @@ async function ensurePdfLibs() {
   if (!window.JSZip) await loadScriptOnce(PDF_LIBS[1]);
 }
 const safeFileName = v => String(v || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '병원';
-/* 보고서 양식 CSS 중 .rp(보고서 본문) 규칙만 뽑아 앱 화면에 영향 없게 #rp-render 안에서만 적용 */
+/* 보고서 양식 CSS 중 .rp(보고서 본문) 규칙만 뽑는다. 임시 <style> 로 넣었다가 PDF 를 만든 뒤 지운다.
+   ⚠ html2pdf 는 대상 요소를 복제해서 다른 컨테이너에 옮겨 그린다 — 조상 요소(#id 등)에 기대는 선택자는
+   복제본에서 맞지 않아 스타일이 전부 사라지므로, 규칙은 반드시 .rp 요소 자신과 그 자손만으로 써야 한다. */
 function rpScopedCss() {
-  return '#rp-render{width:794px;background:#fff;color:#182230;font-family:"Noto Sans KR",sans-serif;-webkit-print-color-adjust:exact}'
-    + '#rp-render *{box-sizing:border-box}'
-    + REPORT_CSS.split(NL).filter(x => /^\s*\.rp/.test(x) && x.indexOf('rp-bar') < 0).map(x => '#rp-render ' + x.trim()).join(NL);
+  return '.rp{width:794px;background:#fff;color:#182230;font-family:"Noto Sans KR",sans-serif}'
+    + '.rp,.rp *{box-sizing:border-box}'
+    + REPORT_CSS.split(NL).filter(x => /^\s*\.rp/.test(x) && x.indexOf('rp-bar') < 0).map(x => x.trim()).join(NL);
 }
 async function downloadLogPdfs() {
   if (!isAdmin()) { alert('방문일지 PDF 다운로드는 관리자만 할 수 있습니다.'); return; }
