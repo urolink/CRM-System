@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261218d';
+const APP_VERSION = '20261218e';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -3033,33 +3033,98 @@ function logCurrentList() {
 }
 /* ── 방문일지 선택 PDF 다운로드 (관리자 전용) ──
    목록에서 체크한 방문일지를 '영업 활동 보고서' 양식(방문일지를 열었을 때 보이는 그 양식) 그대로
-   한 파일로 묶어, 인쇄 창의 'PDF로 저장' 으로 내려받는다. 일지 1건 = A4 1쪽부터 시작. */
+   일지 1건 = PDF 파일 1개로 만든다(여러 건이면 ZIP). */
 const LOG_SEL = new Set();
 function logSelUi() {
   const rows = logCurrentList();
   const n = [...LOG_SEL].filter(id => DB.logs.some(l => l.id === id)).length;
   const btn = $('log-pdf-btn');
-  if (btn) { btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>선택 PDF 다운로드' + (n ? ' (' + n + ')' : ''); btn.disabled = !n; }
+  if (btn && !LOG_PDF_BUSY) { btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>선택 PDF 다운로드' + (n ? ' (' + n + ')' : ''); btn.disabled = !n; }
   const all = $('log-sel-all');
   if (all) { all.checked = rows.length > 0 && rows.every(l => LOG_SEL.has(l.id)); all.indeterminate = !all.checked && rows.some(l => LOG_SEL.has(l.id)); }
 }
 function logSelToggle(id, on) { if (on) LOG_SEL.add(id); else LOG_SEL.delete(id); logSelUi(); }
 function logSelAll(on) { logCurrentList().forEach(l => { if (on) LOG_SEL.add(l.id); else LOG_SEL.delete(l.id); }); renderLogs(); }
-function downloadLogPdfs() {
+/* 병원·날짜별 PDF 를 일지 1건당 파일 1개로 만든다. 여러 건이면 ZIP 으로 묶어 한 번에 받는다.
+   PDF 변환 라이브러리(html2pdf·JSZip)는 이 기능을 처음 쓸 때만 내려받는다. */
+const PDF_LIBS = ['https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js',
+                  'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'];
+let LOG_PDF_BUSY = false;
+function loadScriptOnce(src) {
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src; el.onload = res; el.onerror = () => rej(new Error('load ' + src));
+    document.head.appendChild(el);
+  });
+}
+async function ensurePdfLibs() {
+  if (!window.html2pdf) await loadScriptOnce(PDF_LIBS[0]);
+  if (!window.JSZip) await loadScriptOnce(PDF_LIBS[1]);
+}
+const safeFileName = v => String(v || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '병원';
+/* 보고서 양식 CSS 중 .rp(보고서 본문) 규칙만 뽑아 앱 화면에 영향 없게 #rp-render 안에서만 적용 */
+function rpScopedCss() {
+  return '#rp-render{width:794px;background:#fff;color:#182230;font-family:"Noto Sans KR",sans-serif;-webkit-print-color-adjust:exact}'
+    + '#rp-render *{box-sizing:border-box}'
+    + REPORT_CSS.split(NL).filter(x => /^\s*\.rp/.test(x) && x.indexOf('rp-bar') < 0).map(x => '#rp-render ' + x.trim()).join(NL);
+}
+async function downloadLogPdfs() {
   if (!isAdmin()) { alert('방문일지 PDF 다운로드는 관리자만 할 수 있습니다.'); return; }
+  if (LOG_PDF_BUSY) return;
   const list = DB.logs.filter(l => LOG_SEL.has(l.id)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (!list.length) { toast('다운로드할 방문일지를 목록에서 체크해 주세요'); return; }
-  const win = window.open('', '_blank');
-  if (!win) { alert('팝업이 차단되었습니다. 팝업 허용 후 다시 시도해주세요.'); return; }
-  win.document.write('<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>영업 활동 보고서 ' + list.length + '건</title>'
-    + '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">'
-    + '<style>' + REPORT_CSS + '.rp-page{page-break-after:always;break-after:page}.rp-page:last-child{page-break-after:auto;break-after:auto}</style></head><body>'
-    + '<div class="rp-bar"><span style="margin-right:auto;font-size:13px;color:#475569">방문일지 ' + list.length + '건 · 인쇄 창에서 대상을 <b>PDF로 저장</b>을 고르세요</span><button onclick="window.print()">🖨 인쇄 · PDF 저장</button></div>'
-    + list.map(l => '<div class="rp-page">' + logReportHTML(l) + '</div>').join('')
-    + '</body></html>');
-  win.document.close();
-  win.focus();
-  setTimeout(() => { try { win.print(); } catch (e) {} }, 900);   /* 글꼴이 로드될 시간을 준 뒤 인쇄 창을 연다 */
+  const btn = $('log-pdf-btn');
+  const setBtn = t => { if (btn) btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>' + t; };
+  LOG_PDF_BUSY = true;
+  if (btn) btn.disabled = true;
+  let host = null, styleEl = null;
+  try {
+    setBtn('준비 중...');
+    await ensurePdfLibs();
+    if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) {} }
+    styleEl = document.createElement('style'); styleEl.textContent = rpScopedCss(); document.head.appendChild(styleEl);
+    host = document.createElement('div');
+    host.id = 'rp-render';
+    host.style.cssText = 'position:fixed;left:-10000px;top:0;';
+    document.body.appendChild(host);
+    const zip = list.length > 1 ? new window.JSZip() : null;
+    const used = new Set();
+    let single = null;
+    for (let i = 0; i < list.length; i++) {
+      const l = list[i];
+      setBtn('PDF 만드는 중 (' + (i + 1) + '/' + list.length + ')');
+      host.innerHTML = logReportHTML(l);
+      const imgs = [...host.querySelectorAll('img')];
+      await Promise.all(imgs.map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+      const blob = await window.html2pdf().set({
+        margin: 0, image: { type: 'jpeg', quality: 0.95 },
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak: { mode: ['css', 'legacy'] }
+      }).from(host.firstElementChild).outputPdf('blob');
+      let name = l.date + '_' + safeFileName(logCustLabel(l)), n = 2, base = name;
+      while (used.has(name)) name = base + '(' + (n++) + ')';
+      used.add(name);
+      if (zip) zip.file(name + '.pdf', blob); else single = { name: name + '.pdf', blob };
+    }
+    if (zip) {
+      setBtn('ZIP 묶는 중...');
+      const zb = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      download('방문일지_' + list.length + '건_' + backupStamp() + '.zip', zb, 'application/zip');
+      toast('방문일지 ' + list.length + '건을 파일별 PDF로 만들어 ZIP으로 내려받았습니다');
+    } else {
+      download(single.name, single.blob, 'application/pdf');
+      toast('방문일지 PDF를 내려받았습니다');
+    }
+  } catch (e) {
+    console.error(e);
+    alert('PDF를 만들지 못했습니다.\n인터넷 연결을 확인하고 다시 시도해주세요.\n(' + (e && e.message ? e.message : e) + ')');
+  } finally {
+    if (host) host.remove();
+    if (styleEl) styleEl.remove();
+    LOG_PDF_BUSY = false;
+    logSelUi();
+  }
 }
 function logThinOff() { LOG_THIN_ONLY = false; renderLogs(); }
 function renderLogs() {
