@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261214d';
+const APP_VERSION = '20261218a';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -3230,6 +3230,10 @@ function schMine() {
   sel.value = hit.value;
   renderSchedule();
 }
+/* 병원명 검색 — 병원명(고객사·타겟병원, 삭제된 경우 당시 이름 포함)과 일정 제목에서 찾는다 */
+const schSearchText = () => trimv($('sch-search') && $('sch-search').value).toLowerCase();
+const schSearchHit = (s, q) => !q || (schCustLabel(s) + ' ' + (s.custName || '') + ' ' + (s.prospectName || '') + ' ' + (s.title || '')).toLowerCase().includes(q);
+function schSearchClear() { const el = $('sch-search'); if (el) el.value = ''; renderSchedule(); }
 function schItems() {
   const rep = $('sch-rep').value;
   return DB.schedules.filter(s => !rep || s.rep === rep);
@@ -3435,8 +3439,17 @@ function renderSchedule() {
   const mb = $('sch-month-big');
   if (mb) mb.textContent = monthBase.getFullYear() + '년 ' + (monthBase.getMonth() + 1) + '월';
 
+  const sq = schSearchText();
+  if (sq && !SCH_OVERDUE) {   /* 검색 중에는 날짜 범위와 상관없이 그 병원의 일정을 전부 최신순으로 보여준다 */
+    const list = all.filter(i => schSearchHit(i, sq)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    title.innerHTML = '<span style="color:#0e7490">검색</span> "' + esc(sq) + '" ' + list.length + '건'
+      + (repV ? ' · ' + esc(repV) : '')
+      + ' <button class="btn btn-sm btn-link p-0 ms-2" style="font-size:12px" onclick="schSearchClear()">검색 지우기</button>';
+    body.innerHTML = schListView(list);
+    return;
+  }
   if (SCH_OVERDUE) {
-    const list = all.filter(schIsPending).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const list = all.filter(i => schIsPending(i) && schSearchHit(i, sq)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
     title.innerHTML = '<span style="color:#dc2626">결과 미입력 일정</span> ' + list.length + '건'
       + (repV ? ' · ' + esc(repV) : '')
       + ' <button class="btn btn-sm btn-link p-0 ms-2" style="font-size:12px" onclick="SCH_OVERDUE=false;renderSchedule()">전체 보기로 돌아가기</button>';
@@ -3471,7 +3484,9 @@ function renderSchedule() {
    엑셀·인쇄에도 그대로 쓴다 — renderSchedule() 의 분기 로직과 동일해야 한다. */
 function schCurrentList() {
   const all = schItems();
-  if (SCH_OVERDUE) return all.filter(schIsPending).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const sq = schSearchText();
+  if (sq && !SCH_OVERDUE) return all.filter(i => schSearchHit(i, sq)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (SCH_OVERDUE) return all.filter(i => schIsPending(i) && schSearchHit(i, sq)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   if (SCH_VIEW === 'month') {
     const base = parseD(SCH_REF || today()) || new Date();
     const ym = base.getFullYear() + '-' + pad(base.getMonth() + 1);
