@@ -6,7 +6,7 @@
 /* ───────────────────────── 1. 상수 ───────────────────────── */
 const LS_KEY = 'urolink_crm_v1';
 /* 배포 버전 — index.html 의 ?v= 값과 version.json 과 반드시 동일하게 유지 */
-const APP_VERSION = '20261218a';
+const APP_VERSION = '20261218d';
 
 const STAGES = [
   {name:'상담중',    prob:25,  color:'#0ea5e9'},
@@ -3025,6 +3025,42 @@ function logCustLabel(l) {
   return '-';
 }
 let LOG_THIN_ONLY = false;
+/* 화면에 보이는 방문일지 목록(검색어·'내용 보완만 보기' 반영) — 화면과 엑셀이 같은 목록을 쓴다 */
+function logCurrentList() {
+  const q = ($('log-search').value || '').trim().toLowerCase();
+  return DB.logs.filter(l => (!LOG_THIN_ONLY || logIsThin(l)) && (!q || (logCustLabel(l) + ' ' + l.content + ' ' + (l.rep || '') + ' ' + (l.type || '') + ' ' + contactPersonsText(l, true) + ' ' + (l.hospitalContact || '')).toLowerCase().includes(q)))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+/* ── 방문일지 선택 PDF 다운로드 (관리자 전용) ──
+   목록에서 체크한 방문일지를 '영업 활동 보고서' 양식(방문일지를 열었을 때 보이는 그 양식) 그대로
+   한 파일로 묶어, 인쇄 창의 'PDF로 저장' 으로 내려받는다. 일지 1건 = A4 1쪽부터 시작. */
+const LOG_SEL = new Set();
+function logSelUi() {
+  const rows = logCurrentList();
+  const n = [...LOG_SEL].filter(id => DB.logs.some(l => l.id === id)).length;
+  const btn = $('log-pdf-btn');
+  if (btn) { btn.innerHTML = '<i class="bi bi-file-earmark-pdf me-1"></i>선택 PDF 다운로드' + (n ? ' (' + n + ')' : ''); btn.disabled = !n; }
+  const all = $('log-sel-all');
+  if (all) { all.checked = rows.length > 0 && rows.every(l => LOG_SEL.has(l.id)); all.indeterminate = !all.checked && rows.some(l => LOG_SEL.has(l.id)); }
+}
+function logSelToggle(id, on) { if (on) LOG_SEL.add(id); else LOG_SEL.delete(id); logSelUi(); }
+function logSelAll(on) { logCurrentList().forEach(l => { if (on) LOG_SEL.add(l.id); else LOG_SEL.delete(l.id); }); renderLogs(); }
+function downloadLogPdfs() {
+  if (!isAdmin()) { alert('방문일지 PDF 다운로드는 관리자만 할 수 있습니다.'); return; }
+  const list = DB.logs.filter(l => LOG_SEL.has(l.id)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  if (!list.length) { toast('다운로드할 방문일지를 목록에서 체크해 주세요'); return; }
+  const win = window.open('', '_blank');
+  if (!win) { alert('팝업이 차단되었습니다. 팝업 허용 후 다시 시도해주세요.'); return; }
+  win.document.write('<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><title>영업 활동 보고서 ' + list.length + '건</title>'
+    + '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap" rel="stylesheet">'
+    + '<style>' + REPORT_CSS + '.rp-page{page-break-after:always;break-after:page}.rp-page:last-child{page-break-after:auto;break-after:auto}</style></head><body>'
+    + '<div class="rp-bar"><span style="margin-right:auto;font-size:13px;color:#475569">방문일지 ' + list.length + '건 · 인쇄 창에서 대상을 <b>PDF로 저장</b>을 고르세요</span><button onclick="window.print()">🖨 인쇄 · PDF 저장</button></div>'
+    + list.map(l => '<div class="rp-page">' + logReportHTML(l) + '</div>').join('')
+    + '</body></html>');
+  win.document.close();
+  win.focus();
+  setTimeout(() => { try { win.print(); } catch (e) {} }, 900);   /* 글꼴이 로드될 시간을 준 뒤 인쇄 창을 연다 */
+}
 function logThinOff() { LOG_THIN_ONLY = false; renderLogs(); }
 function renderLogs() {
   const q = ($('log-search').value || '').trim().toLowerCase();
@@ -3032,9 +3068,12 @@ function renderLogs() {
   const note = $('log-thin-note');
   if (note) note.innerHTML = LOG_THIN_ONLY
     ? '<div class="alert alert-warning py-2 px-3 mb-2" style="font-size:13px"><b>내용 보완이 필요한 방문일지만 표시 중</b> · 연필 버튼으로 내용을 구체적으로 적어주세요 <button class="btn btn-sm btn-link p-0 ms-2" style="font-size:12px" onclick="logThinOff()">전체 보기</button></div>' : '';
-  const rows = DB.logs.filter(l => (!LOG_THIN_ONLY || logIsThin(l)) && (!q || (logCustLabel(l) + ' ' + l.content + ' ' + (l.rep || '') + ' ' + (l.type || '') + ' ' + contactPersonsText(l, true) + ' ' + (l.hospitalContact || '')).toLowerCase().includes(q)))
-    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const rows = logCurrentList();
+  const adm = isAdmin();   /* PDF 다운로드는 관리자만 — 체크박스·버튼 자체를 일반 사용자에게는 보이지 않게 한다 */
+  const th = $('log-sel-th'); if (th) th.style.display = adm ? '' : 'none';
+  const pb = $('log-pdf-btn'); if (pb) pb.style.display = adm ? '' : 'none';
   $('log-tbody').innerHTML = rows.length ? rows.map(l => `<tr>
+    ${adm ? `<td><input type="checkbox" class="form-check-input" ${LOG_SEL.has(l.id) ? 'checked' : ''} onchange="logSelToggle('${l.id}', this.checked)"></td>` : ''}
     <td>${fmtDate(l.date)}</td>
     <td><a class="cust-link" onclick="printLogReport('${l.id}')" title="영업 활동 보고서 보기 · PDF 저장">${esc(logCustLabel(l))}</a></td>
     <td><span class="badge" style="background:#f1f5f9;color:#475569">${esc(l.type)}</span></td>
@@ -3043,7 +3082,8 @@ function renderLogs() {
     <td style="font-size:12px">${esc(l.nextAction || '-')}</td>
     <td>${esc(l.rep || '-')}</td>
     <td class="text-end"><button class="btn btn-sm btn-outline-secondary" onclick="openLogModal('${l.id}')"><i class="bi bi-pencil"></i></button></td>
-  </tr>`).join('') : `<tr><td colspan="8" class="table-empty">방문일지가 없습니다</td></tr>`;
+  </tr>`).join('') : `<tr><td colspan="9" class="table-empty">방문일지가 없습니다</td></tr>`;
+  logSelUi();
 }
 function openLogModal(id, custId, forceProspectId) {
   refreshSelects();
@@ -5592,8 +5632,31 @@ function renderAnalysis() {
 
 /* ───────────────────────── 14. 설정 · 데이터 ───────────────────────── */
 function renderSettings() {
-  /* 계정 관리 전용 화면 — 다른 카드(요약·담당자·백업·단계)는 제거됨 */
+  /* 계정 관리 + 데이터 백업 화면 */
   renderUsers();
+  renderBackupInfo();
+}
+/* ── 전체 데이터 백업 (관리자 전용 화면) ── */
+const BACKUP_KEY = 'urolink_last_backup';
+function renderBackupInfo() {
+  const el = $('backup-info');
+  if (!el || !DB) return;
+  const cnt = [['고객사', DB.customers], ['타겟병원', DB.prospects], ['딜', DB.deals], ['방문일지', DB.logs], ['일정', DB.schedules],
+    ['견적서', DB.quotes], ['장비', DB.equipments], ['제품', DB.products]].map(([n, a]) => n + ' ' + ((a || []).length) + '건').join(' · ');
+  let last = '';
+  try { last = localStorage.getItem(BACKUP_KEY) || ''; } catch (e) {}
+  el.innerHTML = '<div>현재 데이터: ' + esc(cnt) + '</div>'
+    + '<div class="mt-1" style="color:' + (last ? '#15803d' : '#dc2626') + '">'
+    + (last ? '이 브라우저에서 마지막으로 백업한 때: ' + esc(last) : '이 브라우저에서는 아직 백업한 적이 없습니다') + '</div>';
+}
+function backupStamp() {
+  const d = new Date();
+  return today() + '_' + pad(d.getHours()) + pad(d.getMinutes());
+}
+function markBackup() {
+  const d = new Date();
+  try { localStorage.setItem(BACKUP_KEY, fmtDate(today()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes())); } catch (e) {}
+  renderBackupInfo();
 }
 function download(name, content, type) {
   const blob = new Blob([content], { type: type || 'application/json;charset=utf-8' });
@@ -5602,9 +5665,14 @@ function download(name, content, type) {
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
+/* 전체 데이터 JSON — 복구(불러오기)까지 가능한 백업본. 관리자만. */
 function exportJSON() {
-  download(`urolink-crm-${today()}.json`, JSON.stringify(DB, null, 2));
-  toast('JSON 파일을 내려받았습니다');
+  if (!isAdmin()) { alert('전체 데이터 백업은 관리자만 할 수 있습니다.'); return; }
+  if (!DB) return;
+  const out = Object.assign({}, DB, { meta: Object.assign({}, DB.meta, { exportedAt: new Date().toISOString(), appVersion: APP_VERSION }) });
+  download('urolink-crm-backup-' + backupStamp() + '.json', JSON.stringify(out, null, 2));
+  markBackup();
+  toast('전체 데이터를 JSON 파일로 내려받았습니다');
 }
 function importJSON(input) {
   const f = input.files && input.files[0]; if (!f) return;
@@ -5625,6 +5693,7 @@ function importJSON(input) {
 }
 function sheetFrom(rows) { return XLSX.utils.json_to_sheet(rows); }
 function exportAllExcel() {
+  if (!isAdmin()) { alert('전체 데이터 내려받기는 관리자만 할 수 있습니다.'); return; }
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, sheetFrom(DB.customers.map(c => ({
     고객사명: c.name, 구분: c.type, 원장: c.doctor, 진료과: c.dept, 등급: c.grade,
